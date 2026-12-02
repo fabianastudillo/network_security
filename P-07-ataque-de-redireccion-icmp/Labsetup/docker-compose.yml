@@ -1,0 +1,100 @@
+services:
+    victim:
+        image: fabianastudillo/labsecuc:latest
+        container_name: victim-10.9.0.5
+        hostname: victim
+        tty: true
+        cap_add:
+                - ALL
+        # Contramedida DESACTIVADA para permitir el ataque (Listado 1 del README).
+        # Para proteger la víctima, poner accept_redirects en 0.
+        sysctls:
+                - net.ipv4.conf.all.accept_redirects=1
+        networks:
+            net-10.9.0.0:
+                ipv4_address: 10.9.0.5
+        command: bash -c "
+                      ip route add 192.168.60.0/24 via 10.9.0.11 &&
+                      tail -f /dev/null
+                 "
+
+    attacker:
+        image: fabianastudillo/labsecuc:latest
+        container_name: attacker-10.9.0.105
+        hostname: attacker
+        tty: true
+        # privileged para modificar parámetros del kernel con sysctl en caliente.
+        privileged: true
+        volumes:
+                - ./volumes:/volumes
+        networks:
+            net-10.9.0.0:
+                ipv4_address: 10.9.0.105
+
+    malicious-router:
+        image: fabianastudillo/labsecuc:latest
+        container_name: malicious-router-10.9.0.111
+        hostname: mal-router
+        tty: true
+        privileged: true
+        # send_redirects=0: el router malicioso NO avisa a la víctima de la ruta
+        # ineficiente (Q3). ip_forward=1 para reenviar el tráfico desviado.
+        sysctls:
+                - net.ipv4.ip_forward=1
+                - net.ipv4.conf.all.send_redirects=0
+                - net.ipv4.conf.default.send_redirects=0
+        volumes:
+                - ./volumes:/volumes
+        networks:
+            net-10.9.0.0:
+                ipv4_address: 10.9.0.111
+        # El sysctl por interfaz (eth0) no se admite en el bloque sysctls de
+        # Docker moderno; se fija al arrancar (el contenedor es privileged).
+        command: bash -c "
+                      sysctl -w net.ipv4.conf.eth0.send_redirects=0 &&
+                      ip route add 192.168.60.0/24 via 10.9.0.11 &&
+                      tail -f /dev/null
+                 "
+
+    router:
+        image: fabianastudillo/labsecuc:latest
+        container_name: router
+        hostname: router
+        tty: true
+        cap_add:
+                - ALL
+        sysctls:
+                - net.ipv4.ip_forward=1
+        networks:
+            net-10.9.0.0:
+                ipv4_address: 10.9.0.11
+            net-192.168.60.0:
+                ipv4_address: 192.168.60.11
+
+    host:
+        image: fabianastudillo/labsecuc:latest
+        container_name: host-192.168.60.5
+        hostname: host1
+        tty: true
+        cap_add:
+                - ALL
+        networks:
+            net-192.168.60.0:
+                ipv4_address: 192.168.60.5
+        command: bash -c "
+                      ip route add 10.9.0.0/24 via 192.168.60.11 &&
+                      tail -f /dev/null
+                 "
+
+networks:
+    net-10.9.0.0:
+        name: net-10.9.0.0
+        ipam:
+            config:
+                - subnet: 10.9.0.0/24
+
+    net-192.168.60.0:
+        name: net-192.168.60.0
+        ipam:
+            config:
+                - subnet: 192.168.60.0/24

@@ -1,0 +1,130 @@
+# P-10 · Evasión de firewalls (adaptado del SEED Firewall Evasion Lab)
+#
+#   Red externa 10.8.0.0/24        Router/firewall          Red interna 192.168.20.0/24
+#   A  10.8.0.99 ─┐                10.8.0.11 | 192.168.20.11   ┌─ B  192.168.20.99
+#   A1 10.8.0.5  ─┼──────────────────────[ router ]────────────┼─ B1 192.168.20.5
+#   A2 10.8.0.6  ─┘                                             └─ B2 192.168.20.6
+#   VM anfitriona: 10.8.0.1 (gateway a Internet) y 192.168.20.1
+#
+# Todos los hosts: usuarios seed/dees y root/dees; servidores SSH y Telnet activos.
+# A y B (extremos de la VPN de la Tarea 3) tienen /dev/net/tun y sshd con
+# PermitRootLogin yes y PermitTunnel yes.
+
+x-host: &host
+    image: fabianastudillo/labsecuc:latest
+    tty: true
+    cap_add:
+        - ALL
+    volumes:
+        - ./volumes:/volumes
+
+x-vpn: &vpn
+    <<: *host
+    privileged: true
+    devices:
+        - "/dev/net/tun:/dev/net/tun"
+
+services:
+    router:
+        image: fabianastudillo/labsecuc:latest
+        container_name: router
+        hostname: router
+        tty: true
+        cap_add:
+            - ALL
+        sysctls:
+            - net.ipv4.ip_forward=1
+        volumes:
+            - ./router-firewall.sh:/router-firewall.sh:ro
+            - ./volumes:/volumes
+        networks:
+            net-10.8.0.0:
+                ipv4_address: 10.8.0.11
+            net-192.168.20.0:
+                ipv4_address: 192.168.20.11
+        command: bash -c "
+                      /router-firewall.sh &&
+                      tail -f /dev/null
+                 "
+
+    # ---------------- Red externa ----------------
+    hostA:
+        <<: *vpn
+        container_name: A-10.8.0.99
+        hostname: A
+        networks:
+            net-10.8.0.0:
+                ipv4_address: 10.8.0.99
+        command: &externo bash -c "
+                      ip route add 192.168.20.0/24 via 10.8.0.11 &&
+                      ssh-keygen -A && mkdir -p /run/sshd &&
+                      printf 'PermitRootLogin yes\nPermitTunnel yes\n' >> /etc/ssh/sshd_config &&
+                      service ssh start && /etc/init.d/openbsd-inetd start &&
+                      tail -f /dev/null
+                 "
+
+    hostA1:
+        <<: *host
+        container_name: A1-10.8.0.5
+        hostname: A1
+        networks:
+            net-10.8.0.0:
+                ipv4_address: 10.8.0.5
+        command: *externo
+
+    hostA2:
+        <<: *host
+        container_name: A2-10.8.0.6
+        hostname: A2
+        networks:
+            net-10.8.0.0:
+                ipv4_address: 10.8.0.6
+        command: *externo
+
+    # ---------------- Red interna ----------------
+    hostB:
+        <<: *vpn
+        container_name: B-192.168.20.99
+        hostname: B
+        networks:
+            net-192.168.20.0:
+                ipv4_address: 192.168.20.99
+        command: &interno bash -c "
+                      ip route replace default via 192.168.20.11 &&
+                      ssh-keygen -A && mkdir -p /run/sshd &&
+                      printf 'PermitRootLogin yes\nPermitTunnel yes\n' >> /etc/ssh/sshd_config &&
+                      service ssh start && /etc/init.d/openbsd-inetd start &&
+                      tail -f /dev/null
+                 "
+
+    hostB1:
+        <<: *host
+        container_name: B1-192.168.20.5
+        hostname: B1
+        networks:
+            net-192.168.20.0:
+                ipv4_address: 192.168.20.5
+        command: *interno
+
+    hostB2:
+        <<: *host
+        container_name: B2-192.168.20.6
+        hostname: B2
+        networks:
+            net-192.168.20.0:
+                ipv4_address: 192.168.20.6
+        command: *interno
+
+networks:
+    net-10.8.0.0:
+        name: net-10.8.0.0
+        ipam:
+            config:
+                - subnet: 10.8.0.0/24
+                  gateway: 10.8.0.1
+    net-192.168.20.0:
+        name: net-192.168.20.0
+        ipam:
+            config:
+                - subnet: 192.168.20.0/24
+                  gateway: 192.168.20.1
